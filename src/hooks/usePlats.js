@@ -95,6 +95,20 @@ export function usePlats() {
     return id
   }
 
+  // Création groupée, attendue : à utiliser quand le plat doit exister en base
+  // AVANT qu'on y fasse référence (ex: affectation à un créneau du planning).
+  async function ajouterPlats(noms, categorie = 'Autres') {
+    const nouveaux = noms
+      .map(n => n.trim())
+      .filter(Boolean)
+      .map(nom => ({ id: crypto.randomUUID(), nom, icone: 'utensils', categorie }))
+    if (nouveaux.length === 0) return []
+    setPlats(prev => [...prev, ...nouveaux.map(p => ({ ...p, ingredients: [] }))])
+    const { error } = await supabase.from('plats').insert(nouveaux)
+    if (error) console.error('ajouterPlats:', error)
+    return nouveaux
+  }
+
   function supprimerPlat(platId) {
     setPlats(prev => prev.filter(p => p.id !== platId))
     supabase.from('plats').delete().eq('id', platId)
@@ -222,5 +236,5 @@ export function usePlats() {
       .then(({ error }) => { if (error) console.error('updateIngredient:', error) })
   }
 
-  return { plats, ajouterPlat, supprimerPlat, updatePlatIcone, updatePlatCategorie, ajouterIngredient, supprimerIngredient, renommerIngredient, renommerPlat, updateIngredient, supprimerIngredientDePlats, fusionnerIngredients }
+  return { plats, ajouterPlat, ajouterPlats, supprimerPlat, updatePlatIcone, updatePlatCategorie, ajouterIngredient, supprimerIngredient, renommerIngredient, renommerPlat, updateIngredient, supprimerIngredientDePlats, fusionnerIngredients }
 }

@@ -7,6 +7,8 @@ import { usePlats } from '../hooks/usePlats'
 import { usePlanningContext } from '../context/PlanningContext'
 import { useMagasinContext } from '../context/MagasinContext'
 import { estimerCoutItem } from '../utils/prix'
+import { parserLigneListe } from '../utils/importMenu'
+import ImportMenu from '../components/ImportMenu'
 
 const UNITES = ['g', 'kg', 'L', 'cL', 'mL', 'pièce', 'c.à.s', 'c.à.c']
 const BLOCS_LIBRES = [
@@ -21,39 +23,6 @@ const inputXs =
   'rounded-lg border border-white/70 bg-white/70 px-1.5 py-0.5 text-xs ink placeholder:text-[color:var(--ink-3)] focus:outline-none focus:ring-2 focus:ring-[color:var(--accent)]/40'
 const selectXs =
   'rounded-lg border border-white/70 bg-white/70 px-1 py-0.5 text-xs ink focus:outline-none focus:ring-2 focus:ring-[color:var(--accent)]/40'
-
-// Parse une ligne de liste de courses collée (une ligne = un article) en
-// { nom, quantite, unite }. Reconnaît : case à cocher markdown en tête
-// ("- [ ] "), quantité + unité de poids/volume ("4 kg de riz"), quantité seule
-// ("2 citrons", "12 boîtes de thon"), ou suffixe "x2"/"×2". Repli : l'article
-// entier en nom, quantité 1 pièce. Heuristique volontairement simple — une
-// ligne contenant plusieurs variantes ("riz : thaï / basmati") n'est PAS
-// scindée automatiquement, à séparer en 2 lignes avant de coller si besoin.
-function parserLigneListe(ligne) {
-  const s = ligne
-    .replace(/^[-*]\s*\[[ xX]?\]\s*/, '')
-    .replace(/^[-*•]\s*/, '')
-    .trim()
-  if (!s) return null
-
-  let m = s.match(/^(.*?)\s*[x×]\s*(\d+)\s*$/i)
-  if (m && m[1].trim()) {
-    return { nom: m[1].trim(), quantite: parseInt(m[2], 10), unite: 'pièce' }
-  }
-
-  m = s.match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|l|cl|ml)\b\.?\s*(?:de\s+|d['’])?(.*)$/i)
-  if (m && m[3].trim()) {
-    const uniteCanon = { kg: 'kg', g: 'g', l: 'L', cl: 'cL', ml: 'mL' }[m[2].toLowerCase()]
-    return { nom: m[3].trim(), quantite: parseFloat(m[1].replace(',', '.')), unite: uniteCanon }
-  }
-
-  m = s.match(/^(\d+)\s+(.*)$/)
-  if (m && m[2].trim()) {
-    return { nom: m[2].trim(), quantite: parseInt(m[1], 10), unite: 'pièce' }
-  }
-
-  return { nom: s, quantite: 1, unite: 'pièce' }
-}
 
 // ---- Combobox Plats ----
 function PlatCombobox({ value, onChange, plats, onCreatePlat }) {
@@ -266,11 +235,11 @@ function RepasEditor({ plat, delta, onToggleExclu, onSetOverride, onAddExtra, on
 
 // ---- Page Planning ----
 function Planning() {
-  const { plats, ajouterPlat, ajouterIngredient } = usePlats()
+  const { plats, ajouterPlat, ajouterPlats, ajouterIngredient } = usePlats()
   const {
     semaine, espacesLibres,
     setMidi, setSoir,
-    ajouterIngredientLibre, supprimerIngredientLibre, updateIngredientLibre,
+    ajouterIngredientLibre, ajouterIngredientsLibres, supprimerIngredientLibre, updateIngredientLibre,
     toggleExclu, setOverride, addExtra, removeExtra,
     resetPlanning, injectDefaultWeek, saveCurrentWeekAsDefault,
   } = usePlanningContext()
@@ -389,10 +358,7 @@ function Planning() {
   function handleColler(e, bloc) {
     e.preventDefault()
     const lignes = (texteCollage[bloc] ?? '').split('\n').map(l => l.trim()).filter(Boolean)
-    for (const ligne of lignes) {
-      const parsed = parserLigneListe(ligne)
-      if (parsed) ajouterIngredientLibre(bloc, parsed)
-    }
+    ajouterIngredientsLibres(bloc, lignes.map(parserLigneListe).filter(Boolean))
     setTexteCollage(prev => ({ ...prev, [bloc]: '' }))
     setCollageOuvert(prev => ({ ...prev, [bloc]: false }))
   }
@@ -450,6 +416,8 @@ function Planning() {
         <p className="chip mb-1.5">Planification</p>
         <h1 className="text-3xl font-extrabold tracking-tight ink">Planning</h1>
       </div>
+
+      <ImportMenu plats={plats} ajouterPlats={ajouterPlats} />
 
       {/* Estimation du coût de la semaine */}
       {estimation.nbTotal > 0 && (

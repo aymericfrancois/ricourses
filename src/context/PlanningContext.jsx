@@ -120,6 +120,35 @@ function reducer(state, action) {
         },
       }
     }
+    case 'AJOUTER_INGREDIENTS_LIBRES': {
+      return {
+        ...state,
+        espacesLibres: {
+          ...state.espacesLibres,
+          [action.bloc]: [...state.espacesLibres[action.bloc], ...action.items],
+        },
+      }
+    }
+    case 'VIDER_BLOC': {
+      return { ...state, espacesLibres: { ...state.espacesLibres, [action.bloc]: [] } }
+    }
+    case 'APPLIQUER_REPAS': {
+      return {
+        ...state,
+        semaine: state.semaine.map((j, i) => {
+          let jour = j
+          for (const a of action.affectations) {
+            if (a.jourIdx !== i) continue
+            jour = {
+              ...jour,
+              [a.repas]: a.platId,
+              [`${a.repas}Delta`]: { excluded: a.excluded ?? [], overrides: {}, extras: [] },
+            }
+          }
+          return jour
+        }),
+      }
+    }
     case 'TOGGLE_EXCLU': {
       return updateDelta(state, action.jourIdx, action.repas, delta => {
         const excluded = delta.excluded.includes(action.ingId)
@@ -388,6 +417,61 @@ export function PlanningProvider({ children }) {
     }
   }
 
+  // Ajout groupé : positions consécutives après l'existant (appeler
+  // ajouterIngredientLibre en boucle donnait la même position à tous, l'état
+  // lu étant celui d'avant la boucle).
+  async function ajouterIngredientsLibres(bloc, articles) {
+    const items = articles
+      .filter(a => a?.nom?.trim())
+      .map(a => ({ id: crypto.randomUUID(), nom: a.nom.trim(), quantite: Number(a.quantite) || 0, unite: a.unite ?? 'pièce' }))
+    if (items.length === 0) return
+    dispatch({ type: 'AJOUTER_INGREDIENTS_LIBRES', bloc, items })
+    if (!planningIdRef.current) return
+    const depart = state.espacesLibres[bloc].length
+    const { error } = await supabase.from('espaces_libres').insert(items.map((it, i) => ({
+      id: it.id,
+      planning_id: planningIdRef.current,
+      bloc,
+      nom: it.nom,
+      quantite: it.quantite,
+      unite: it.unite,
+      plat_id: null,
+      position: depart + i,
+    })))
+    if (error) console.error('ajouterIngredientsLibres:', error)
+  }
+
+  async function viderBloc(bloc) {
+    dispatch({ type: 'VIDER_BLOC', bloc })
+    if (!planningIdRef.current) return
+    const { error } = await supabase.from('espaces_libres').delete()
+      .eq('planning_id', planningIdRef.current).eq('bloc', bloc)
+    if (error) console.error('viderBloc:', error)
+  }
+
+  // Affecte plusieurs créneaux d'un coup : [{ jourIdx, repas: 'midi'|'soir',
+  // platId|null, excluded: [ingId] }]. Côté Supabase, pour chaque créneau, les
+  // anciens deltas sont supprimés AVANT d'insérer les exclusions (setMidi +
+  // toggleExclu en parallèle pouvaient s'effacer mutuellement).
+  async function appliquerRepas(affectations) {
+    dispatch({ type: 'APPLIQUER_REPAS', affectations })
+    await Promise.all(affectations.map(async a => {
+      const jourId = jourIdsRef.current[state.semaine[a.jourIdx].jour]
+      if (!jourId) return
+      const { error } = await supabase.from('planning_jours')
+        .update({ [`${a.repas}_plat_id`]: a.platId }).eq('id', jourId)
+      if (error) console.error('appliquerRepas:', error)
+      await Promise.all(['repas_delta_excluded', 'repas_delta_overrides', 'repas_delta_extras'].map(t =>
+        supabase.from(t).delete().eq('jour_id', jourId).eq('repas', a.repas)
+      ))
+      if (a.excluded?.length) {
+        const { error: e } = await supabase.from('repas_delta_excluded')
+          .insert(a.excluded.map(ingredient_id => ({ jour_id: jourId, repas: a.repas, ingredient_id })))
+        if (e) console.error('appliquerRepas exclusions:', e)
+      }
+    }))
+  }
+
   function supprimerIngredientLibre(bloc, id) {
     dispatch({ type: 'SUPPRIMER_INGREDIENT_LIBRE', bloc, id })
     supabase.from('espaces_libres').delete().eq('id', id)
@@ -581,7 +665,8 @@ export function PlanningProvider({ children }) {
       semaine: state.semaine,
       espacesLibres: state.espacesLibres,
       setMidi, setSoir,
-      ajouterIngredientLibre, supprimerIngredientLibre, updateIngredientLibre,
+      ajouterIngredientLibre, ajouterIngredientsLibres, supprimerIngredientLibre, updateIngredientLibre,
+      viderBloc, appliquerRepas,
       toggleExclu, setOverride, addExtra, removeExtra,
       resetPlanning, injectDefaultWeek, saveCurrentWeekAsDefault,
     }}>
